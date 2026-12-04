@@ -1880,21 +1880,22 @@
   }
 
   function injectUtilsButton() {
-    // The site's own settings modal — a plain dialog, not a <section>; its
-    // structure (and this selector) changed since this extension was first
-    // written, which was silently making the old per-toggle injector a
-    // no-op.
-    const card = document.querySelector(".settings-card");
-    if (!card || card.querySelector(".srv-open-utils-btn")) return;
+    // The game's main menu: a list of option buttons (Retry, Garage, Settings,
+    // ... Account, Discord). Our button goes right below Account and uses the
+    // same classes, so it's the same size and shape as the others.
+    const list = document.querySelector(".game-menu-options");
+    if (!list || list.querySelector(".srv-menu-utils-btn")) return;
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "srv-open-utils-btn";
-    btn.textContent = "Swervle Utils";
+    btn.className = "secondary-button srv-menu-utils-btn";
+    btn.textContent = "SWERVLE UTILS";
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       openUtilsMenu();
     });
-    card.appendChild(btn);
+    const account = list.querySelector('[data-menu-action="account"]');
+    if (account) account.insertAdjacentElement("afterend", btn);
+    else list.appendChild(btn);
   }
 
   // ---- HUD layout persistence (drag position + scroll-wheel resize from
@@ -2513,7 +2514,7 @@
           if (node.matches?.('[data-slot="menu-board"]') || node.querySelector?.('[data-slot="menu-board"]')) {
             scanForMenuBoard(node);
           }
-          if (node.matches?.(".settings-card") || node.querySelector?.(".settings-card")) {
+          if (node.matches?.(".game-menu-options") || node.querySelector?.(".game-menu-options")) {
             injectUtilsButton();
           }
           if (node.matches?.(".race-hud") || node.querySelector?.(".race-hud")) {

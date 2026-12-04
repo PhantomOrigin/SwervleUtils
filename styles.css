@@ -996,22 +996,18 @@ html.srv-hide-own-input-hud .srv-own-input-hud {
   color: #e6e9f0;
 }
 
-/* "Swervle Utils" button, injected into the site's own settings modal */
-.srv-open-utils-btn {
-  margin-top: 10px;
-  width: 100%;
-  padding: 8px 10px;
+/* "SWERVLE UTILS" option in the game's main menu, below Account. It carries
+   the game's own .secondary-button class (so size and shape match the other
+   options); only the colours are ours. */
+.game-menu-options .srv-menu-utils-btn {
   background: #5ac8ff;
-  border: 1px solid #8adcff;
-  border-radius: 6px;
+  border-color: #8adcff;
   color: #0b0f14;
-  font: 800 12px sans-serif;
-  letter-spacing: 0.03em;
-  cursor: pointer;
-  box-shadow: 0 2px 6px rgba(90, 200, 255, 0.35);
 }
-.srv-open-utils-btn:hover {
+.game-menu-options .srv-menu-utils-btn:hover,
+.game-menu-options .srv-menu-utils-btn:focus-visible {
   background: #7ad4ff;
+  color: #0b0f14;
 }
 
 /* Swervle Utils menu — modeled on .srv-viewer-overlay/.srv-viewer-panel */
