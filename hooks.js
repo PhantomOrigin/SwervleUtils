@@ -59,6 +59,22 @@
     "keydown",
     (e) => {
       if (!e.isTrusted) return;
+      // Practice (see srv-main.js): ESC leaves it and R restarts it, without
+      // the game's own pause menu / race restart ever seeing the key.
+      if (window.__srvPractice === true) {
+        if (e.code === "Escape") {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          if (!e.repeat) srv.endPractice?.();
+          return;
+        }
+        if (e.code === "KeyR") {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          if (!e.repeat) srv.practiceRetry?.();
+          return;
+        }
+      }
       if (DRIVING_KEYS.has(e.code)) held.set(e.code, e.key);
       // While a replay is being watched and the race is running, keep the
       // player's own car still: throttle is ignored (handbrake is held, below).
@@ -578,6 +594,7 @@
       console.error(TAG, "couldn't load swervle.com's modules", err);
       return;
     }
+    srv.loadPracticeModule = () => loadPracticeModule(game);
     const mods = game.modules.map((m) => m.ns);
     const nsByUrl = new Map(game.modules.map((m) => [m.url, m.ns]));
 
@@ -729,6 +746,43 @@
     if (activeScene && !srv.ready) onRaceBoot(activeScene);
   }
 
+  // The game's own "practice" (drive on from a point in a replay) lives in a
+  // lazily loaded chunk that exports SpectatePracticeV1. It isn't imported
+  // anywhere we can see statically, so find it by following the dynamic
+  // imports in the chunks we do have, reading (not running) each until one
+  // exports it. Cached.
+  let practiceModulePromise = null;
+  function loadPracticeModule(game) {
+    return (practiceModulePromise ??= (async () => {
+      const exportsIt = (t) => /export\{[^}]*as SpectatePracticeV1[^}]*\}/.test(t);
+      const seen = new Set(game.texts.keys());
+      for (const [url, t] of game.texts) if (exportsIt(t)) return import(url);
+      let frontier = [...game.texts.entries()];
+      for (let depth = 0; depth < 4 && frontier.length; depth++) {
+        const urls = new Set();
+        for (const [url, t] of frontier) {
+          for (const m of t.matchAll(/import\(`(\.\/[^`]+\.js)`\)/g)) {
+            const u = new URL(m[1], url).href;
+            if (!seen.has(u)) urls.add(u);
+          }
+        }
+        const next = [];
+        await Promise.all(
+          [...urls].map(async (u) => {
+            seen.add(u);
+            try {
+              next.push([u, await fetch(u).then((r) => r.text())]);
+            } catch {}
+          })
+        );
+        for (const [u, t] of next) if (exportsIt(t)) return import(u);
+        frontier = next;
+      }
+      practiceModulePromise = null;
+      throw new Error("couldn't find the game's practice module");
+    })());
+  }
+
   let pieces = null;
   const trackCache = new Map(); // dailyId/challenge -> Promise<{track, modifiers}>
 
@@ -768,7 +822,7 @@
           const modifiers = pieces.modifiersFor
             ? pieces.modifiersFor(manifest.dailyId, rev.rulesetVersion, { previewUnreleasedRules: false })
             : undefined;
-          return { track, modifiers };
+          return { track, modifiers, dailyId: manifest.dailyId ?? null };
         })()
       );
       trackCache.get(key).catch(() => trackCache.delete(key));
@@ -803,6 +857,7 @@
       materialRegistrar: scene.materialRegistrar,
       modifiers: loaded.modifiers,
       track: loaded.track,
+      dailyId: loaded.dailyId ?? null,
       get assetFactory() {
         if (!assetFactory && pieces.makeAssetFactory) assetFactory = pieces.makeAssetFactory();
         return assetFactory;

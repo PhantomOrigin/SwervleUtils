@@ -1406,3 +1406,99 @@ html.srv-hide-all .srv-timer-clone {
 .ws-tab.srv-ws-tab[aria-selected="true"] {
   /* the game's own selected style applies; nothing extra */
 }
+
+/* ---- Practice from a replay (srv-main.js startPractice) ---- */
+.srv-ghost-bar-actions {
+  display: flex;
+  gap: 6px;
+}
+/* The scrim the game's practice code needs is invisible and click-through; only
+   its own bottom bar takes clicks. Nothing of ours may sit over that bar, so the
+   watch controls hide while practising. */
+.srv-practice-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 999996;
+  background: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  pointer-events: none;
+  display: block !important;
+}
+.srv-practice-stage {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.srv-practice-scrim .countdown-cue {
+  position: absolute;
+  left: 50%;
+  top: 30%;
+  transform: translate(-50%, -50%);
+  font: 900 6rem/1 Impact, sans-serif;
+  color: #fff8e9;
+  text-shadow: 0 0.2rem 1rem rgba(0, 0, 0, 0.5);
+}
+.srv-practice-scrim .countdown-cue[data-cue="go"] {
+  color: #ffc84a;
+}
+.srv-practice-scrim .practice-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 0 14px;
+  pointer-events: none;
+}
+.srv-practice-scrim .practice-line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 10px 8px 18px;
+  background: rgba(8, 31, 36, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.45rem;
+  color: #fff8e9;
+  font: 800 0.85rem sans-serif;
+  letter-spacing: 0.08em;
+  -webkit-backdrop-filter: blur(0.75rem);
+  backdrop-filter: blur(0.75rem);
+  pointer-events: auto;
+}
+.srv-practice-scrim .practice-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: #fff8e9;
+  border: 0;
+  border-radius: 0.35rem;
+  color: #0b1f24;
+  font: 900 0.8rem sans-serif;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.srv-practice-scrim .practice-done kbd {
+  padding: 1px 5px;
+  border: 1px solid rgba(11, 31, 36, 0.5);
+  border-radius: 4px;
+  font: 800 0.65rem sans-serif;
+}
+html.srv-practice .srv-spectate-hud,
+html.srv-practice .srv-input-hud {
+  display: none !important;
+}
+/* In practice the game's own HUD container is shown only for our copies of its
+   cards and timer; everything else of the game's HUD, including its checkpoint
+   and speed cards, stays hidden. */
+html.srv-practice .race-hud {
+  display: block !important;
+}
+html.srv-practice .race-hud > *:not(.srv-card-clone):not(.srv-timer-clone) {
+  visibility: hidden !important;
+}
+html.srv-hide-all .srv-practice-scrim .practice-bar {
+  visibility: hidden !important;
+}

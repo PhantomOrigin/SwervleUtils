@@ -362,10 +362,10 @@
       hud.style.display = phase === "countdown" || phase === "racing" ? "grid" : "none";
     });
     // Watching a replay: show the replay run's inputs here instead of yours.
-    window.SwervleBridge.onGhostInput(({ key, inputByte }) => {
+    window.SwervleBridge.onGhostInput(({ key, inputByte, heldKeys }) => {
       if (key !== followedRunId) return;
       hud.style.display = "grid";
-      const input = window.SwervleDecoder.readInputByte(inputByte);
+      const input = heldKeys ?? window.SwervleDecoder.readInputByte(inputByte);
       hud.querySelectorAll(".srv-own-hud-key").forEach((el) => {
         el.classList.toggle("active", !!input[el.dataset.key]);
       });
@@ -906,10 +906,18 @@
     window.SwervleSetHtml(bar, `
       <div class="srv-ghost-bar-head">
         <span class="srv-ghost-bar-label"></span>
-        <button class="srv-btn srv-ghost-bar-stop" type="button">Stop watching</button>
+        <span class="srv-ghost-bar-actions">
+          <button class="srv-btn srv-ghost-bar-practice" type="button" title="Drive on from this point of the replay (a practice run: it never counts as a real run)">Practice from here</button>
+          <button class="srv-btn srv-ghost-bar-stop" type="button">Stop watching</button>
+        </span>
       </div>
     `);
     buildSpectateHud().appendChild(bar);
+    bar.querySelector(".srv-ghost-bar-practice").addEventListener("click", async () => {
+      if (!followedRunId) return;
+      const result = await window.SwervleBridge.startPractice(followedRunId);
+      if (result?.error) showToast(`Couldn't start practice (${result.error})`, true);
+    });
     bar.querySelector(".srv-ghost-bar-stop").addEventListener("click", () => {
       if (followedRunId) {
         window.SwervleBridge.setCameraFollow(null);

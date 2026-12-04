@@ -69,6 +69,11 @@
     // once the seek actually lands (real physics can only step forward, so
     // this is a fast-forward-from-scratch under the hood and isn't
     // instant for a large jump) — { key, error? }.
+    // Practice: drive on from the watched replay's current point. { key, error? }
+    startPractice: (key) => request("srv:startPractice", { key }, "srv:startPracticeResult"),
+    onPracticeState: (handler) => {
+      document.addEventListener("srv:practiceState", handler);
+    },
     setReplayPaused: (paused) =>
       document.dispatchEvent(new CustomEvent("srv:setReplayPaused", { detail: toPage({ paused }) })),
     seekReplay: (key, tick) => request("srv:seekReplay", { key, tick }, "srv:seekReplayResult"),
