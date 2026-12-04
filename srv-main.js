@@ -247,7 +247,7 @@
       shiftTimer: car?.shiftTimer ?? 0,
       gatesPassed: res.nextGateIndex ?? 0,
       gateCount: 0, // the page counts its own checkpoint segments
-      timeMs: res.displayTimeMs ?? ((res.raceTicks ?? 0) * 1000) / 60,
+      timeMs: res.raceTicks != null ? (res.raceTicks * 1000) / 60 : res.displayTimeMs ?? 0, // continues from the replay time you started at
     });
   };
 

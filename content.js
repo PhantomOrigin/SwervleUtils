@@ -718,6 +718,8 @@
     // Same parent and classes as the original, so the game's own CSS places it
     // (including at any viewport size / fullscreen); just mirror its inline style.
     if (timerClone.style.cssText !== orig.style.cssText) timerClone.style.cssText = orig.style.cssText;
+    // The game's replay page hides its own timer; in practice show ours.
+    if (document.documentElement.classList.contains("srv-practice")) timerClone.style.display = "block";
     // The text lives in one element somewhere inside; find it by its content.
     const holder = [timerClone, ...timerClone.querySelectorAll("*")].find(
       (el) => el.children.length === 0 && /\d:\d\d\.\d{2,3}/.test(el.textContent)
@@ -784,6 +786,7 @@
         // The game's own practice: its page counts the checkpoint segments itself.
         const gates = document.querySelectorAll('.spectate-screen [data-slot="progress-bar"] i').length;
         setRaceCardValues({ ...d, gateCount: gates });
+        updateTimerClone(fmtWatchTime(d.timeMs ?? 0));
         return;
       }
       if (d.key !== followedRunId) return;
@@ -1002,6 +1005,7 @@
     setInterval(() => {
       const on = document.querySelector(".spectate-scrim[data-practice], .modal-scrim[data-practice]") !== null;
       document.documentElement.classList.toggle("srv-practice", on);
+      if (!on && timerClone) removeTimerClone();
     }, 250);
   }
 
