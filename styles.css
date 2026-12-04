@@ -1380,3 +1380,29 @@ html.srv-hide-all .srv-timer-clone {
   border-color: rgba(255, 90, 90, 0.45);
   color: #ff8a8a;
 }
+
+/* Swervle Utils tab in the game's settings dialog: scrolls when long, with
+   small section headings in the game's own muted-caps style. */
+.srv-ws-pane {
+  max-height: min(48vh, 440px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.srv-ws-subhead {
+  margin: 12px 4px 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  opacity: 0.6;
+}
+.srv-ws-subhead:first-child {
+  margin-top: 0;
+}
+.srv-ws-hint {
+  margin: 10px 4px 2px;
+  font-size: 0.72rem;
+  opacity: 0.55;
+}
+.ws-tab.srv-ws-tab[aria-selected="true"] {
+  /* the game's own selected style applies; nothing extra */
+}

@@ -1780,10 +1780,10 @@
     }
   }
 
-  function buildToggleRow(wrap, { key, label, onLabel, offLabel, reloadRequired }, { storageValueMeansHidden } = {}) {
+  function buildToggleRow(wrap, { key, label, onLabel, offLabel, reloadRequired }, { storageValueMeansHidden, themed } = {}) {
     const row = document.createElement("label");
-    row.className = "srv-setting-label";
-    window.SwervleSetHtml(row, `<span>${escapeHtml(label)}</span><input type="checkbox" />`);
+    row.className = themed ? "ws-row" : "srv-setting-label";
+    window.SwervleSetHtml(row, `<span>${escapeHtml(themed ? label.toUpperCase() : label)}</span><input type="checkbox" />`);
     const input = row.querySelector("input");
     const stored = localStorage.getItem(key) === "true";
     input.checked = storageValueMeansHidden ? !stored : stored;
@@ -1837,14 +1837,14 @@
     );
   }
 
-  function buildHotkeyRow(wrap) {
+  function buildHotkeyRow(wrap, { themed } = {}) {
     const row = document.createElement("div");
-    row.className = "srv-setting-label";
+    row.className = themed ? "ws-row" : "srv-setting-label";
     const label = document.createElement("span");
-    label.textContent = "Hide all UI";
+    label.textContent = themed ? "HIDE ALL UI" : "Hide all UI";
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "srv-btn srv-hotkey-btn";
+    btn.className = themed ? "ws-reset srv-ws-hotkey-btn" : "srv-btn srv-hotkey-btn";
     const show = () => (btn.textContent = keyLabel(getHideAllKey()));
     show();
     btn.addEventListener("click", () => {
@@ -1928,11 +1928,99 @@
     if (utilsOverlayEl) utilsOverlayEl.style.display = "none";
   }
 
+  // The "SWERVLE UTILS" tab in the game's own settings dialog (next to GAME /
+  // DISPLAY / AUDIO): a pane of option rows in the game's own style (its
+  // `ws-row` rows and toggle switches), holding every extension setting.
+  const UTILS_TAB_ID = "swervle-utils";
+
+  function buildThemedUtilsPane() {
+    const pane = document.createElement("div");
+    pane.className = "ws-tabpanel srv-ws-pane";
+    pane.setAttribute("role", "tabpanel");
+    pane.dataset.settingsPane = UTILS_TAB_ID;
+    pane.hidden = true;
+    const section = (title) => {
+      const head = document.createElement("div");
+      head.className = "srv-ws-subhead";
+      head.textContent = title;
+      const rows = document.createElement("div");
+      rows.className = "ws-rows";
+      pane.append(head, rows);
+      return rows;
+    };
+    const hud = section("HUD ELEMENTS");
+    for (const t of HUD_TOGGLES) buildToggleRow(hud, t, { storageValueMeansHidden: true, themed: true });
+    const keys = section("HOTKEYS");
+    buildHotkeyRow(keys, { themed: true });
+    const driving = section("CAMERA & CONTROLS");
+    for (const setting of DRIVING_SETTINGS) buildToggleRow(driving, setting, { themed: true });
+    const tools = section("TOOLS");
+    const editorRow = document.createElement("div");
+    editorRow.className = "ws-row";
+    window.SwervleSetHtml(editorRow, `<span>HUD EDITOR</span><button type="button" class="ws-reset">OPEN</button>`);
+    editorRow.querySelector("button").addEventListener("click", () => {
+      openHudEditor();
+    });
+    tools.appendChild(editorRow);
+    const hint = document.createElement("div");
+    hint.className = "srv-ws-hint";
+    hint.textContent = "Some settings need a page reload to take effect.";
+    pane.appendChild(hint);
+    return pane;
+  }
+
+  function selectUtilsTab(card) {
+    const tabs = card.querySelector(".ws-tabs");
+    for (const t of tabs.querySelectorAll("[data-settings-tab]")) {
+      t.setAttribute("aria-selected", t.dataset.settingsTab === UTILS_TAB_ID ? "true" : "false");
+    }
+    for (const p of card.querySelectorAll("[data-settings-pane]")) {
+      p.hidden = p.dataset.settingsPane !== UTILS_TAB_ID;
+    }
+  }
+
+  function injectUtilsSettingsTab(card) {
+    const tabs = card.querySelector(".ws-tabs");
+    const paneHost = card.querySelector(".ws-pane");
+    if (!tabs || !paneHost || tabs.querySelector(`[data-settings-tab="${UTILS_TAB_ID}"]`)) return;
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.className = "ws-tab srv-ws-tab";
+    tab.setAttribute("role", "tab");
+    tab.dataset.settingsTab = UTILS_TAB_ID;
+    tab.setAttribute("aria-selected", "false");
+    tab.textContent = "SWERVLE UTILS";
+    // Capture + stop, so the game's own tab handler never sees a tab id it
+    // doesn't know about; this handles showing/hiding the panes itself.
+    tab.addEventListener(
+      "click",
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        selectUtilsTab(card);
+      },
+      true
+    );
+    tabs.appendChild(tab);
+    paneHost.appendChild(buildThemedUtilsPane());
+    // Picking one of the game's own tabs: the game shows its pane; just hide ours.
+    tabs.addEventListener("click", (e) => {
+      const other = e.target.closest?.("[data-settings-tab]");
+      if (!other || other === tab) return;
+      const mine = paneHost.querySelector(`[data-settings-pane="${UTILS_TAB_ID}"]`);
+      if (mine) mine.hidden = true;
+    });
+  }
+
   function injectUtilsButton() {
-    // The game's main menu: a list of option buttons (Retry, Garage, Settings,
-    // ... Account, Discord). Our button goes right below Account and uses the
-    // same classes, so it's the same size and shape as the others.
-    const list = document.querySelector(".game-menu-options");
+    const settingsCard = document.querySelector(".settings-card");
+    if (settingsCard) injectUtilsSettingsTab(settingsCard);
+
+    // The main menu's option list (the one with Account in it; the settings
+    // dialog has its own, with just BACK): an option below Account that
+    // opens Settings straight on the Swervle Utils tab.
+    const account = document.querySelector('.game-menu-options [data-menu-action="account"]');
+    const list = account?.parentElement;
     if (!list || list.querySelector(".srv-menu-utils-btn")) return;
     const btn = document.createElement("button");
     btn.type = "button";
@@ -1940,11 +2028,25 @@
     btn.textContent = "SWERVLE UTILS";
     btn.addEventListener("click", (e) => {
       e.preventDefault();
-      openUtilsMenu();
+      const open = document.querySelector('[data-menu-action="settings"]');
+      if (!open) {
+        openUtilsMenu(); // fallback: our own overlay
+        return;
+      }
+      open.click();
+      let tries = 0;
+      const timer = setInterval(() => {
+        const card = document.querySelector(".settings-card");
+        if (card) injectUtilsSettingsTab(card);
+        if (card?.querySelector(`[data-settings-tab="${UTILS_TAB_ID}"]`)) {
+          clearInterval(timer);
+          selectUtilsTab(card);
+        } else if (++tries > 20) {
+          clearInterval(timer);
+        }
+      }, 50);
     });
-    const account = list.querySelector('[data-menu-action="account"]');
-    if (account) account.insertAdjacentElement("afterend", btn);
-    else list.appendChild(btn);
+    account.insertAdjacentElement("afterend", btn);
   }
 
   // ---- HUD layout persistence (drag position + scroll-wheel resize from
@@ -2563,7 +2665,7 @@
           if (node.matches?.('[data-slot="menu-board"]') || node.querySelector?.('[data-slot="menu-board"]')) {
             scanForMenuBoard(node);
           }
-          if (node.matches?.(".game-menu-options") || node.querySelector?.(".game-menu-options")) {
+          if (node.matches?.(".game-menu-options, .settings-card") || node.querySelector?.(".game-menu-options, .settings-card")) {
             injectUtilsButton();
           }
           if (node.matches?.(".race-hud") || node.querySelector?.(".race-hud")) {
