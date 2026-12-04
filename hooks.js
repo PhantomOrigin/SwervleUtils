@@ -59,22 +59,6 @@
     "keydown",
     (e) => {
       if (!e.isTrusted) return;
-      // Practice (see srv-main.js): ESC leaves it and R restarts it, without
-      // the game's own pause menu / race restart ever seeing the key.
-      if (window.__srvPractice === true) {
-        if (e.code === "Escape") {
-          e.stopImmediatePropagation();
-          e.preventDefault();
-          if (!e.repeat) srv.endPractice?.();
-          return;
-        }
-        if (e.code === "KeyR") {
-          e.stopImmediatePropagation();
-          e.preventDefault();
-          if (!e.repeat) srv.practiceRetry?.();
-          return;
-        }
-      }
       if (DRIVING_KEYS.has(e.code)) held.set(e.code, e.key);
       // While a replay is being watched and the race is running, keep the
       // player's own car still: throttle is ignored (handbrake is held, below).
@@ -594,7 +578,7 @@
       console.error(TAG, "couldn't load swervle.com's modules", err);
       return;
     }
-    srv.loadPracticeModule = () => loadPracticeModule(game);
+    if (location.pathname.startsWith("/watch/")) hookGamePractice(game);
     const mods = game.modules.map((m) => m.ns);
     const nsByUrl = new Map(game.modules.map((m) => [m.url, m.ns]));
 
@@ -746,41 +730,50 @@
     if (activeScene && !srv.ready) onRaceBoot(activeScene);
   }
 
-  // The game's own "practice" (drive on from a point in a replay) lives in a
+  // The game's own practice (the PRACTICE button on its replay screen) lives in a
   // lazily loaded chunk that exports SpectatePracticeV1. It isn't imported
   // anywhere we can see statically, so find it by following the dynamic
   // imports in the chunks we do have, reading (not running) each until one
-  // exports it. Cached.
-  let practiceModulePromise = null;
-  function loadPracticeModule(game) {
-    return (practiceModulePromise ??= (async () => {
+  // exports it. Used on the /watch/<run> page only, to read what the game's
+  // practice car is doing each frame (speed, gear, checkpoint) so the
+  // extension's displays can show it. The game's practice itself is untouched.
+  async function hookGamePractice(game) {
+    try {
       const exportsIt = (t) => /export\{[^}]*as SpectatePracticeV1[^}]*\}/.test(t);
       const seen = new Set(game.texts.keys());
-      for (const [url, t] of game.texts) if (exportsIt(t)) return import(url);
+      let url = null;
+      for (const [u, t] of game.texts) if (exportsIt(t)) url = u;
       let frontier = [...game.texts.entries()];
-      for (let depth = 0; depth < 4 && frontier.length; depth++) {
+      for (let depth = 0; !url && depth < 4 && frontier.length; depth++) {
         const urls = new Set();
-        for (const [url, t] of frontier) {
+        for (const [u, t] of frontier) {
           for (const m of t.matchAll(/import\(`(\.\/[^`]+\.js)`\)/g)) {
-            const u = new URL(m[1], url).href;
-            if (!seen.has(u)) urls.add(u);
+            const next = new URL(m[1], u).href;
+            if (!seen.has(next)) urls.add(next);
           }
         }
-        const next = [];
+        const fetched = [];
         await Promise.all(
           [...urls].map(async (u) => {
             seen.add(u);
             try {
-              next.push([u, await fetch(u).then((r) => r.text())]);
+              fetched.push([u, await fetch(u).then((r) => r.text())]);
             } catch {}
           })
         );
-        for (const [u, t] of next) if (exportsIt(t)) return import(u);
-        frontier = next;
+        for (const [u, t] of fetched) if (exportsIt(t)) url = u;
+        frontier = fetched;
       }
-      practiceModulePromise = null;
-      throw new Error("couldn't find the game's practice module");
-    })());
+      if (!url) throw new Error("practice module not found");
+      const Z = (await import(url)).SpectatePracticeV1;
+      wrapMethod(Z, "frame", (_self, _args, res) => {
+        if (res) srv.onPracticeFrame?.(res);
+      });
+      document.documentElement.dataset.srvPracticeHook = "1";
+    } catch (err) {
+      console.warn(TAG, "couldn't hook the game's practice; the extension's displays won't show in it", err);
+      document.documentElement.dataset.srvPracticeHook = "failed";
+    }
   }
 
   let pieces = null;
@@ -822,7 +815,7 @@
           const modifiers = pieces.modifiersFor
             ? pieces.modifiersFor(manifest.dailyId, rev.rulesetVersion, { previewUnreleasedRules: false })
             : undefined;
-          return { track, modifiers, dailyId: manifest.dailyId ?? null };
+          return { track, modifiers };
         })()
       );
       trackCache.get(key).catch(() => trackCache.delete(key));
@@ -857,7 +850,6 @@
       materialRegistrar: scene.materialRegistrar,
       modifiers: loaded.modifiers,
       track: loaded.track,
-      dailyId: loaded.dailyId ?? null,
       get assetFactory() {
         if (!assetFactory && pieces.makeAssetFactory) assetFactory = pieces.makeAssetFactory();
         return assetFactory;

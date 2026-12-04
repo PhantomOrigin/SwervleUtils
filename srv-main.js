@@ -235,263 +235,21 @@
     g.finishMs = null;
   }
 
-  // ===================================================================
-  // Practice: drive on from the current point of the watched replay, using the
-  // game's own practice code (SpectatePracticeV1: its separate simulation,
-  // countdown, input handling and bottom bar). Nothing here touches the race
-  // session, so it can never count as a run or reach the server. The practice
-  // car is drawn in the live scene, the camera chases it, the selected ghosts
-  // run alongside from the same point in their own runs, and the extension's
-  // displays show the practice car. ESC / DONE leaves.
-  // ===================================================================
-  const practice = {
-    active: false, starting: false, z: null, scrim: null, key: null, startTick: 0,
-    car: null, wheelSurfaceSamples: null, alpha: 0, last: 0, gl: null, glBuilding: false,
-    gatesPassed: 0, finishMs: null, lastRaceTicks: 0, seekingGhosts: false, held: new Set(),
-  };
-  const PRACTICE_KEY_GROUPS = {
-    throttle: ["KeyW", "ArrowUp"], reverse: ["KeyS", "ArrowDown"],
-    left: ["KeyA", "ArrowLeft"], right: ["KeyD", "ArrowRight"], handbrake: ["Space"],
-  };
-  const noopAudio = new Proxy({}, { get: () => () => {} });
-  window.addEventListener("keydown", (e) => { if (practice.active) practice.held.add(e.code); }, true);
-  window.addEventListener("keyup", (e) => practice.held.delete(e.code), true);
-  window.addEventListener("blur", () => practice.held.clear());
-
-  function practiceHeldKeys() {
-    const out = {};
-    for (const [name, codes] of Object.entries(PRACTICE_KEY_GROUPS)) out[name] = codes.some((c) => practice.held.has(c));
-    return out;
-  }
-
-  async function reseekGhosts(startTick) {
-    if (practice.seekingGhosts) return;
-    practice.seekingGhosts = true;
-    try {
-      if (practice.key !== null && ghosts.has(practice.key)) await seekGhost(practice.key, startTick);
-    } catch (err) {
-      console.error("[Swervle Replay Viewer] practice ghost sync failed", err);
-    } finally {
-      practice.seekingGhosts = false;
-      master.tick = startTick;
-    }
-  }
-
-  async function startPractice(key) {
-    if (practice.active || practice.starting) return;
-    const ready = window.__srv.ready;
-    const g = ghosts.get(key);
-    if (!ready || !g || g.disposed) throw new Error("Start watching a replay first.");
-    if (typeof window.__srv.loadPracticeModule !== "function") throw new Error("Practice isn't available (game hooks missing).");
-    practice.starting = true;
-    try {
-      const mod = await window.__srv.loadPracticeModule();
-      const Z = mod.SpectatePracticeV1;
-      if (typeof Z !== "function") throw new Error("The game's practice module has changed.");
-      const startTick = Math.max(0, Math.min(master.tick, g.states.length - 1));
-
-      // The game's practice code wants a stage inside a ".modal-scrim"; give
-      // it an invisible one of our own (its bottom bar goes in the scrim).
-      const scrim = document.createElement("div");
-      scrim.className = "modal-scrim srv-practice-scrim";
-      const stage = document.createElement("div");
-      stage.className = "srv-practice-stage";
-      scrim.appendChild(stage);
-      document.body.appendChild(scrim);
-      practice.scrim = scrim; // so a failed start can still clean it up
-      const name = String(g.displayName ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-      // Our own bar (instead of the default one, which also mounts ads).
-      const bar = `<div class="practice-line"><span class="practice-name">PRACTICING ${name}</span><button class="practice-done" type="button" data-action="practice-done"><kbd>ESC</kbd>DONE</button></div>`;
-      scrim.addEventListener("click", (e) => {
-        if (e.target.closest?.('[data-action="practice-done"]')) endPractice();
-      });
-
-      const run = { dailyId: ready.dailyId, track: ready.track, states: g.states, displayName: g.displayName, replayMode: g.replayMode ?? null, durationTicks: g.states.length };
-      const z = new Z({ audio: noopAudio, editionBar: bar, from: null, run, stage, takeMouse: () => {}, tick: startTick, touch: false });
-      practice.z = z;
-      practice.scrim = scrim;
-      practice.key = key;
-      practice.startTick = startTick;
-      practice.car = null;
-      practice.alpha = 0;
-      practice.last = 0;
-      practice.gatesPassed = 0;
-      practice.finishMs = null;
-      practice.lastRaceTicks = 0;
-      practice.held.clear();
-      master.paused = false;
-      practice.active = true;
-      window.__srvPractice = true;
-      document.documentElement.classList.add("srv-practice");
-      dispatch("srv:practiceState", { active: true });
-      await z.build();
-      reseekGhosts(startTick); // every selected ghost to the same moment
-    } catch (err) {
-      endPractice();
-      throw err;
-    } finally {
-      practice.starting = false;
-    }
-  }
-
-  function endPractice() {
-    const wasActive = practice.active;
-    practice.active = false;
-    window.__srvPractice = false;
-    document.documentElement.classList.remove("srv-practice");
-    try {
-      practice.z?.dispose();
-    } catch (err) {
-      console.error("[Swervle Replay Viewer] practice dispose failed", err);
-    }
-    practice.z = null;
-    practice.scrim?.remove();
-    practice.scrim = null;
-    try {
-      practice.gl?.dispose();
-    } catch {}
-    practice.gl = null;
-    practice.glBuilding = false;
-    practice.car = null;
-    if (wasActive) {
-      // Back to watching, paused at the point practice started from.
-      master.paused = true;
-      if (practice.key !== null && ghosts.has(practice.key)) reseekGhosts(practice.startTick);
-      dispatch("srv:practiceState", { active: false });
-    }
-  }
-  window.__srv.endPractice = endPractice;
-  window.__srv.practiceRetry = () => {
-    if (practice.active) practice.z?.retry();
-  };
-
-  async function buildPracticeCar(snapshot) {
-    const ready = window.__srv.ready;
-    if (!ready || practice.glBuilding || practice.gl) return;
-    practice.glBuilding = true;
-    try {
-      const assetInstance = await ready.assetFactory.instantiate(ready.carDef);
-      const carView = new ready.VD({
-        appearance: ready.appearance,
-        assetInstance,
-        definition: ready.definition,
-        entityId: snapshot.entityId,
-        materialColorOverrides: ready.materialColorOverrides,
-        materialRegistrar: ready.materialRegistrar,
-      });
-      const gl = new ready.GL({ carView, initialSnapshot: snapshot, nameplate: null, parent: ready.viewParent });
-      if (!practice.active) {
-        gl.dispose();
-        return;
-      }
-      practice.gl = gl;
-    } catch (err) {
-      console.error("[Swervle Replay Viewer] practice car failed", err);
-    } finally {
-      practice.glBuilding = false;
-    }
-  }
-
-  function stepPractice(now) {
-    const z = practice.z;
-    if (!z) return;
-    const dt = practice.last ? Math.min(0.1, (now - practice.last) / 1000) : 0;
-    practice.last = now;
-    let res = null;
-    try {
-      res = z.frame(dt, (i) => {
-        practice.car = i.car;
-        practice.wheelSurfaceSamples = i.wheelSurfaceSamples;
-        if (practice.gl) practice.gl.consumeSnapshot(i.car);
-        for (const ev of i.events ?? []) {
-          if (ev.type === "race-checkpoint" || ev.type === "race-finish") {
-            const passed = Number.isFinite(ev.payload?.nextGateIndex) ? ev.payload.nextGateIndex : (ev.payload?.gateIndex ?? 0) + 1;
-            practice.gatesPassed = Math.max(practice.gatesPassed, passed);
-            if (ev.type === "race-finish" && Number.isFinite(ev.payload?.displayTimeMs)) practice.finishMs = ev.payload.displayTimeMs;
-          }
-        }
-      });
-    } catch (err) {
-      console.error("[Swervle Replay Viewer] practice failed", err);
-      endPractice();
-      return;
-    }
-    if (res === null) return; // still building / preparing
-    practice.car = res.car;
-    practice.alpha = res.alpha;
-    master.accum = res.alpha;
-
-    if (!practice.gl) {
-      buildPracticeCar(res.car);
-    } else {
-      try {
-        const chassis = res.car.vehicle.chassis;
-        const a = Math.min(1, Math.max(0, res.alpha));
-        practice.gl.update(a, {
-          x: lerp(chassis.previousPosition.x, chassis.position.x, a),
-          y: lerp(chassis.previousPosition.y, chassis.position.y, a),
-          z: lerp(chassis.previousPosition.z, chassis.position.z, a),
-        });
-        forceGhostOpaque(practice.gl.root);
-      } catch (err) {
-        console.error("[Swervle Replay Viewer] practice car update failed", err);
-      }
-    }
-
-    // The ghosts run on practice time: raceTicks is the time into the run (it
-    // starts at the point practice began from and counts up as you drive), so
-    // each ghost is moved to that same moment. A restart (raceTicks going back)
-    // puts them all back at the start point.
-    if (res.raceTicks < practice.lastRaceTicks) reseekGhosts(practice.startTick);
-    practice.lastRaceTicks = res.raceTicks;
-    if (!practice.seekingGhosts) {
-      const target = Math.min(masterTotal(), res.raceTicks); // raceTicks counts from the run's start, so it IS the replay tick
-      let guard = 0;
-      while (master.tick < target && guard++ < MAX_STEPS_PER_FRAME) {
-        for (const g of ghosts.values()) {
-          if (g.disposed || g.seeking) continue;
-          try {
-            if (!g.rv.finished) stepGhost(g);
-            g.gl.consumeSnapshot(g.rv.frame.car);
-          } catch (err) {
-            console.error("[Swervle Replay Viewer] ghost step failed", err);
-          }
-        }
-        master.tick++;
-      }
-    }
-
-    // What the extension's displays show: the practice car.
+  // The game's own practice car, read each frame by hooks.js (watch pages only):
+  // passed on to the extension's displays (race cards, gear bar).
+  window.__srv.onPracticeFrame = (res) => {
     const car = res.car;
     dispatch("srv:ghostInput", {
-      key: practice.key,
+      key: "practice",
       practice: true,
-      heldKeys: practiceHeldKeys(),
-      inputByte: 0,
-      tick: res.raceTicks,
-      totalTicks: 0,
-      masterTick: master.tick,
-      masterTotal: masterTotal(),
-      paused: false,
-      finished: practice.finishMs !== null,
       speed: car?.speed ?? 0,
       gear: car?.gear ?? 0,
       shiftTimer: car?.shiftTimer ?? 0,
-      gatesPassed: practice.gatesPassed,
-      gateCount: window.__srv.ready?.track?.gates?.length ?? 0,
-      timeMs: practice.finishMs ?? res.displayTimeMs ?? (res.raceTicks * 1000) / TICK_RATE,
+      gatesPassed: res.nextGateIndex ?? 0,
+      gateCount: 0, // the page counts its own checkpoint segments
+      timeMs: res.displayTimeMs ?? ((res.raceTicks ?? 0) * 1000) / 60,
     });
-  }
-
-  document.addEventListener("srv:startPractice", async (e) => {
-    const { requestId, key } = e.detail || {};
-    try {
-      await startPractice(key);
-      dispatch("srv:startPracticeResult", { requestId, key });
-    } catch (err) {
-      dispatch("srv:startPracticeResult", { requestId, key, error: String(err?.message || err) });
-    }
-  });
+  };
 
   window.__srv.onTick = (telemetry) => {
     dispatch("srv:tick", telemetry);
@@ -508,7 +266,7 @@
     // the player's own timer actually starts (awaitGo, cleared in
     // stepManualGhosts), so it runs level with every other ghost instead of
     // restarting early and running ahead of the timer.
-    if (telemetry.tick < lastTick - 5 && !practice.active) {
+    if (telemetry.tick < lastTick - 5) {
       master.tick = 0;
       master.accum = 0;
       for (const g of ghosts.values()) {
@@ -583,10 +341,6 @@
     return t;
   }
   function stepManualGhosts(now) {
-    if (practice.active) {
-      stepPractice(now);
-      return;
-    }
     const fg = followKey !== null ? ghosts.get(followKey) : null;
     if (!fg || fg.disposed || !fg.manual || fg.seeking) return;
     const m = fg.manual;
@@ -830,15 +584,7 @@
     // At 60fps that's a ~16ms lag, not the "frozen for the entire race"
     // that was reported, so this alone probably isn't the full story, but
     // it's a real bug worth fixing regardless.
-    if (practice.active && camera) {
-      if (practice.car) {
-        try {
-          followCameraOnGhost(camera, { rv: { frame: { car: practice.car } } }, practice.alpha);
-        } catch (err) {
-          console.error("[Swervle Replay Viewer] practice camera failed", err);
-        }
-      }
-    } else if (followKey !== null && camera) {
+    if (followKey !== null && camera) {
       const g = ghosts.get(followKey);
       if (g && !g.disposed) {
         try {
@@ -912,7 +658,7 @@
   // chase-camera and the ghost's own visible-mesh update so they always
   // agree on exactly how far into the current tick interval "now" is.
   function getGhostAlpha(g, siteAlpha) {
-    return followKey !== null ? Math.min(1, Math.max(0, master.accum)) : siteAlpha; // (practice sets master.accum too)
+    return followKey !== null ? Math.min(1, Math.max(0, master.accum)) : siteAlpha;
   }
 
   // A watched replay is meant to look exactly like you're driving it
@@ -1162,7 +908,7 @@
     // live ghost exactly once per real physics tick (and only while the
     // real race is actually racing), so a ghost's own countdown/start lines
     // up with the player's.
-    ghosts.set(key, { rv, gl, states, liveryHandle, displayName, replayMode, disposed: false, manual: null, seeking: false, gatesPassed: 0, finishMs: null });
+    ghosts.set(key, { rv, gl, states, liveryHandle, disposed: false, manual: null, seeking: false, gatesPassed: 0, finishMs: null });
     console.log(`[Swervle Replay Viewer] spawnGhostOnce ADDED key=${key} ghosts.size=${ghosts.size} carView.root.uuid=${carView.root.uuid} viewParent.children.length=${ready.viewParent.children.length}`);
   }
 
@@ -1309,7 +1055,6 @@
   // and swaps the arguments for what's returned. Returns undefined when not
   // watching (nothing is changed). ----
   function followedFrame() {
-    if (practice.active) return practice.car?.vehicle?.chassis ? { car: practice.car, wheelSurfaceSamples: practice.wheelSurfaceSamples } : null;
     if (followKey === null) return null;
     const g = ghosts.get(followKey);
     if (!g || g.disposed) return null;

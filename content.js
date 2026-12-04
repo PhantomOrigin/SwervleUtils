@@ -256,6 +256,7 @@
   // while true, so they don't fight the drag by snapping the thumb back to
   // the actual playback position every frame.
   let scrubDragging = false;
+  let currentReplayTick = 0; // the watched replay's current tick, for "Practice from here"
 
   // Shared fixed-position, bottom-center wrapper for every spectate-mode
   // overlay (the ghost status bar, the held-key display, the replay
@@ -362,10 +363,10 @@
       hud.style.display = phase === "countdown" || phase === "racing" ? "grid" : "none";
     });
     // Watching a replay: show the replay run's inputs here instead of yours.
-    window.SwervleBridge.onGhostInput(({ key, inputByte, heldKeys }) => {
+    window.SwervleBridge.onGhostInput(({ key, inputByte }) => {
       if (key !== followedRunId) return;
       hud.style.display = "grid";
-      const input = heldKeys ?? window.SwervleDecoder.readInputByte(inputByte);
+      const input = window.SwervleDecoder.readInputByte(inputByte);
       hud.querySelectorAll(".srv-own-hud-key").forEach((el) => {
         el.classList.toggle("active", !!input[el.dataset.key]);
       });
@@ -471,6 +472,7 @@
     });
 
     window.SwervleBridge.onGhostInput(({ key, masterTick, masterTotal }) => {
+      if (key === followedRunId && typeof masterTick === "number") currentReplayTick = masterTick;
       if (key !== followedRunId || scrubDragging) return;
       if (typeof masterTick !== "number" || typeof masterTotal !== "number") return;
       slider.max = Math.max(0, masterTotal);
@@ -775,12 +777,37 @@
       setRaceCardValues({ gatesPassed: nextGateIndex, gateCount, gear, speed });
     });
     window.SwervleBridge.onGhostInput((d) => {
+      if (d.practice) {
+        // The game's own practice: its page counts the checkpoint segments itself.
+        const gates = document.querySelectorAll('.spectate-screen [data-slot="progress-bar"] i').length;
+        setRaceCardValues({ ...d, gateCount: gates });
+        return;
+      }
       if (d.key !== followedRunId) return;
       setRaceCardValues(d);
       updateTimerClone(fmtWatchTime(d.timeMs ?? 0));
     });
 
-    const sync = (entry) => {
+    let lastPracticing = false;
+    const sync = (entry, practicing) => {
+      if (practicing) {
+        // Inside the game's replay page the cards sit in a flex container, so a
+        // sibling copy would push the original aside: pin the copy over the
+        // original instead (same classes, so same size and style).
+        const r = entry.orig.getBoundingClientRect();
+        const z = parseFloat(getComputedStyle(entry.clone).zoom) || 1;
+        const st = entry.clone.style;
+        st.position = "fixed";
+        st.left = `${r.left / z}px`;
+        st.top = `${r.top / z}px`;
+        st.right = "auto";
+        st.bottom = "auto";
+        st.margin = "0";
+        st.transform = "none";
+        st.setProperty("--paper", "#fff8e9");
+        st.setProperty("--yellow", "#ffc84a");
+        return;
+      }
       const css = entry.orig.style.cssText;
       if (entry.clone.style.cssText !== css) entry.clone.style.cssText = css;
     };
@@ -789,10 +816,16 @@
       // game update that breaks the hooks leaves the game's own cards showing.
       const live = performance.now() - raceCardsLiveAt < 3000;
       document.documentElement.classList.toggle("srv-race-cards", live);
+      const practicing = document.documentElement.classList.contains("srv-practice");
+      if (practicing !== lastPracticing) {
+        removeRaceCardClones(); // the originals are different elements in practice
+        lastPracticing = practicing;
+      }
+      const scope = practicing ? ".spectate-screen " : "";
       if (live) {
         // Checkpoint only: the game's card also has a GEAR row, which the
         // extension's own rev bar replaces.
-        const cp = ensureCardClone(".checkpoint-card", (clone) => {
+        const cp = ensureCardClone(`${scope}.checkpoint-card`, (clone) => {
           // Label, big number, segment bar - laid out like the speed card.
           const tele = clone.querySelector(".checkpoint-telemetry");
           const label = clone.querySelector("small");
@@ -803,7 +836,7 @@
           if (track) tele.appendChild(track);
         });
         if (cp) {
-          sync(cp);
+          sync(cp, practicing);
           setCardText(cp.clone.querySelector("strong"), raceCardValues.cp);
           const track = cp.clone.querySelector(".progress-track");
           if (track) {
@@ -816,9 +849,9 @@
             });
           }
         }
-        const sp = ensureCardClone(".speed-card", () => {});
+        const sp = ensureCardClone(`${scope}.speed-card`, () => {});
         if (sp) {
-          sync(sp);
+          sync(sp, practicing);
           setCardText(sp.clone.querySelector("strong"), raceCardValues.speed);
           sp.clone.dataset.digits = String(raceCardValues.speed.length);
         }
@@ -873,8 +906,8 @@
       if (active) render(gear, shiftTimer, speed);
     });
     // Watching a replay: show the replay car's gear instead of yours.
-    window.SwervleBridge.onGhostInput(({ key, gear, shiftTimer, speed }) => {
-      if (key !== followedRunId) return;
+    window.SwervleBridge.onGhostInput(({ key, gear, shiftTimer, speed, practice }) => {
+      if (key !== followedRunId && !practice) return;
       hud.style.display = "flex";
       render(gear, shiftTimer, speed);
     });
@@ -898,6 +931,69 @@
     }
   }
 
+  // ---- Practice: the game's own. "Practice from here" opens the game's replay
+  // page for the watched run (the same page its own leaderboard links to,
+  // /watch/<run>) and presses its PRACTICE button at the current point, so the
+  // practice itself is entirely the game's: its simulation, countdown, bottom
+  // bar and ESC to leave, never a real run. Up to two other selected runs go
+  // along as the page's own "with" cars. On that page the extension only swaps
+  // the game's checkpoint/speed cards for its own copies and shows the gear bar.
+  const PENDING_PRACTICE_KEY = "srv-pending-practice";
+
+  function startVanillaPractice() {
+    if (!followedRunId) return;
+    if (!/^run_/.test(followedRunId)) {
+      showToast("Practice needs a run from the leaderboard (not a loaded replay file).", true);
+      return;
+    }
+    const others = [...visibleGhosts.keys()].filter((k) => k !== followedRunId && /^run_[A-Za-z0-9._-]+$/.test(k)).slice(0, 2);
+    try {
+      sessionStorage.setItem(
+        PENDING_PRACTICE_KEY,
+        JSON.stringify({ runId: followedRunId, tick: Math.max(0, Math.floor(currentReplayTick)), at: Date.now() })
+      );
+    } catch {}
+    const withParam = others.length ? `?with=${others.map(encodeURIComponent).join(",")}` : "";
+    window.location.assign(`/watch/${encodeURIComponent(followedRunId)}${withParam}`);
+  }
+
+  // On the game's replay page: if we were sent here by "Practice from here",
+  // jump to the saved point and press the game's own PRACTICE button.
+  async function autoStartPractice() {
+    const m = window.location.pathname.match(/^\/watch\/([^/]+)\/?$/);
+    if (!m) return;
+    let pending = null;
+    try {
+      pending = JSON.parse(sessionStorage.getItem(PENDING_PRACTICE_KEY) || "null");
+      sessionStorage.removeItem(PENDING_PRACTICE_KEY);
+    } catch {}
+    if (!pending || pending.runId !== decodeURIComponent(m[1]) || Date.now() - pending.at > 120000) return;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const deadline = Date.now() + 25000;
+    const screen = () => document.querySelector(".spectate-screen");
+    while (Date.now() < deadline && screen()?.querySelector('[data-slot="stage"]')?.dataset.state !== "ready") await wait(200);
+    // Let the practice hook (hooks.js) install first, so the extension's
+    // displays get the practice car's data.
+    while (Date.now() < deadline && !document.documentElement.dataset.srvPracticeHook) await wait(100);
+    const sc = screen();
+    const scrub = sc?.querySelector('input[data-slot="scrub"]');
+    if (!sc || !scrub) return;
+    scrub.value = String(Math.min(pending.tick, Number(scrub.max) || pending.tick));
+    scrub.dispatchEvent(new Event("input", { bubbles: true }));
+    scrub.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(500);
+    sc.querySelector('[data-action="spectate-practice"]')?.click();
+  }
+
+  // html.srv-practice while the game's practice is running (it marks its screen
+  // with data-practice), for the styles that hide the game's cards then.
+  function watchPracticeState() {
+    setInterval(() => {
+      const on = document.querySelector(".spectate-scrim[data-practice], .modal-scrim[data-practice]") !== null;
+      document.documentElement.classList.toggle("srv-practice", on);
+    }, 250);
+  }
+
   function buildActiveGhostBar() {
     if (document.querySelector(".srv-ghost-bar")) return;
     const bar = document.createElement("div");
@@ -907,17 +1003,13 @@
       <div class="srv-ghost-bar-head">
         <span class="srv-ghost-bar-label"></span>
         <span class="srv-ghost-bar-actions">
-          <button class="srv-btn srv-ghost-bar-practice" type="button" title="Drive on from this point of the replay (a practice run: it never counts as a real run)">Practice from here</button>
+          <button class="srv-btn srv-ghost-bar-practice" type="button" title="Open the game's own practice, starting from this point of the replay (it's never a real run)">Practice from here</button>
           <button class="srv-btn srv-ghost-bar-stop" type="button">Stop watching</button>
         </span>
       </div>
     `);
     buildSpectateHud().appendChild(bar);
-    bar.querySelector(".srv-ghost-bar-practice").addEventListener("click", async () => {
-      if (!followedRunId) return;
-      const result = await window.SwervleBridge.startPractice(followedRunId);
-      if (result?.error) showToast(`Couldn't start practice (${result.error})`, true);
-    });
+    bar.querySelector(".srv-ghost-bar-practice").addEventListener("click", startVanillaPractice);
     bar.querySelector(".srv-ghost-bar-stop").addEventListener("click", () => {
       if (followedRunId) {
         window.SwervleBridge.setCameraFollow(null);
@@ -2640,6 +2732,11 @@
     reportPageLoadToBackground();
     setupHideAllHotkey();
     applyHudVisibilityClasses();
+    if (window.location.pathname.startsWith("/watch/")) {
+      document.documentElement.classList.add("srv-watch-page");
+      watchPracticeState();
+      autoStartPractice().catch((err) => console.error("[Swervle Replay Viewer] practice start failed", err));
+    }
     buildBoard();
     window.SwervleGrind?.start().then(() => applyHudLayout("grind-stats", document.querySelector(".srv-grind"))).catch((err) => console.error("[Swervle Replay Viewer] grind stats failed", err));
     buildActiveGhostBar();
