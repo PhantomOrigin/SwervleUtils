@@ -231,6 +231,7 @@
       const scrub = document.querySelector(".srv-replay-scrub");
       if (scrub) scrub.style.display = "none";
       window.SwervleBridge.setReplayPaused(false);
+      scrubMarkerGeneration++;
       scrubDragging = false;
       analysisGeneration++; // invalidate any in-flight checkpoint lookup for the run just stopped
       const analysis = document.querySelector(".srv-input-analysis");
@@ -394,7 +395,10 @@
     window.SwervleSetHtml(scrub, `
       <div class="srv-scrub-row">
         <button class="srv-scrub-pause" type="button" title="Pause / resume">⏸</button>
-        <input type="range" class="srv-scrub-slider" min="0" max="0" value="0" />
+        <div class="srv-scrub-track">
+          <input type="range" class="srv-scrub-slider" min="0" max="0" value="0" />
+          <div class="srv-scrub-markers"></div>
+        </div>
         <span class="srv-scrub-label">0.00 / 0.00</span>
         <select class="srv-scrub-speed" title="Playback speed">
           <option value="0.25">.25x</option>
@@ -417,9 +421,36 @@
       pauseBtn.textContent = p ? "▶" : "⏸";
       window.SwervleBridge.setReplayPaused(p);
     };
+    // Checkpoint ticks on the bar (not the start or finish): small marks at the
+    // moment the replay passes each checkpoint. Positions depend on the bar's
+    // current length (the longest active ghost), so they're re-laid-out when
+    // that changes.
+    const markersEl = scrub.querySelector(".srv-scrub-markers");
+    let markerTicks = []; // replay ticks, one per checkpoint
+    let laidOutMax = -1;
+    const layoutMarkers = () => {
+      const max = parseInt(slider.max, 10);
+      if (max === laidOutMax && markersEl.childElementCount === markerTicks.length) return;
+      laidOutMax = max;
+      markersEl.replaceChildren();
+      if (!(max > 0)) return;
+      markerTicks.forEach((tick, i) => {
+        if (tick <= 0 || tick >= max) return;
+        const m = document.createElement("i");
+        m.className = "srv-scrub-marker";
+        m.style.left = `calc(8px + (100% - 16px) * ${tick / max})`;
+        markersEl.appendChild(m);
+      });
+    };
+    scrub._setMarkers = (ticks) => {
+      markerTicks = ticks;
+      laidOutMax = -1;
+      layoutMarkers();
+    };
     scrub._reset = () => {
       paused = false;
       pauseBtn.textContent = "⏸";
+      scrub._setMarkers([]);
     };
     pauseBtn.addEventListener("click", () => setPaused(!paused));
 
@@ -444,9 +475,26 @@
       if (typeof masterTick !== "number" || typeof masterTotal !== "number") return;
       slider.max = Math.max(0, masterTotal);
       slider.value = masterTick;
+      layoutMarkers();
       label.textContent = `${fmtScrubTime(masterTick)} / ${fmtScrubTime(masterTotal)}`;
     });
     return scrub;
+  }
+
+  // Works out where the followed replay passes each checkpoint and puts a mark
+  // for each on the scrub bar. The finish is left out (it's the bar's end).
+  let scrubMarkerGeneration = 0;
+  async function loadScrubMarkers(runId, bytes, replayMode) {
+    const generation = ++scrubMarkerGeneration;
+    if (!bytes) return;
+    try {
+      const result = await window.SwervleBridge.computeSplits(bytes, replayMode ?? null);
+      if (generation !== scrubMarkerGeneration || followedRunId !== runId || result.error) return;
+      const ticks = (result.gates ?? []).filter((g) => g.timeMs == null && Number.isFinite(g.replayTick)).map((g) => g.replayTick);
+      document.querySelector(".srv-replay-scrub")?._setMarkers?.(ticks);
+    } catch (err) {
+      console.error("[Swervle Replay Viewer] checkpoint markers failed", err);
+    }
   }
 
   function showReplayScrub() {
@@ -894,6 +942,7 @@
         window.SwervleBridge.setCameraFollow(info.publicRunId);
         showActiveGhostBar(`Spectating ${info.displayName}'s replay (not your run)`);
         showInputAnalysis(visibleGhosts.get(info.publicRunId)?.bytes, visibleGhosts.get(info.publicRunId)?.replayMode);
+        loadScrubMarkers(info.publicRunId, visibleGhosts.get(info.publicRunId)?.bytes, visibleGhosts.get(info.publicRunId)?.replayMode);
       } else if (info.localBytes) {
         window.SwervleViewer.open({ displayName: info.displayName, publicRunId: info.publicRunId, bytes: info.localBytes });
         showToast("In-game hooks unavailable — showing the standalone replay viewer instead.");

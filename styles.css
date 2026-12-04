@@ -687,6 +687,29 @@
   align-items: center;
   gap: 8px;
 }
+.srv-scrub-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.srv-scrub-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.srv-scrub-marker {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 14px;
+  margin-left: -1.5px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: #ffc84a;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
 .srv-scrub-slider {
   flex: 1;
   min-width: 0;

@@ -977,7 +977,7 @@
         const gateIndex = ev.payload?.gateIndex;
         if (!Number.isSafeInteger(gateIndex) || gates.some((g) => g.gateIndex === gateIndex)) continue;
         const timeMs = ev.type === "race-finish" && Number.isFinite(ev.payload?.displayTimeMs) ? ev.payload.displayTimeMs : null;
-        gates.push({ gateIndex, tick: frame.tick, speed: frame.car?.speed ?? 0, timeMs });
+        gates.push({ gateIndex, tick: frame.tick, replayTick: rv.replayTick, speed: frame.car?.speed ?? 0, timeMs });
         if (ev.type === "race-finish") totalTicks = frame.tick;
       }
       if (i % CHUNK_SIZE === CHUNK_SIZE - 1) {
