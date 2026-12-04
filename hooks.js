@@ -175,7 +175,7 @@
   // Locates the names the old patcher used, from the entry script's text.
   function deriveNames(text) {
     const n = {};
-    let m = text.match(/new ([\w$]+)\(\{modifiers:this\.#[\w$]+,presentationRaycastEmulation:/);
+    let m = text.match(/new ([\w$]+)\(\{(?:capturePresentationData:!?\w+,)?modifiers:this\.#[\w$]+,presentationRaycastEmulation:/);
     n.RV = m?.[1] ?? null;
     m = text.match(
       /new ([\w$]+)\(\{appearance:([\w$]+),assetInstance:(?:await )?(?:this\.#)?[\w$]+\.instantiate\(([\w$]+)\),definition:([\w$]+),entityId:[^,]+,materialColorOverrides:([\w$]+),materialRegistrar:(?:this\.#)?[\w$]+\.materialRegistrar\}\)/
@@ -210,65 +210,56 @@
     return null;
   }
 
-  // swervle.com's entry script is sometimes a tiny stub that just imports the
-  // real app from another chunk, and the game's classes can be spread over
-  // several chunks. Imports the entry module and the modules it (and its
-  // direct imports) statically import — all already loaded by the page, so
-  // these imports return the running instances — and returns them with the
-  // text of the modules whose imports/exports we need to read.
+  // swervle.com's code is split over many chunk files (the entry script is
+  // often just a stub), and the game's classes and the names we need to read
+  // out of its source can sit in different chunks. Imports the entry module
+  // and the chunks it statically imports, level by level, until the scene
+  // class and the source names we look for have all turned up (they're
+  // already loaded by the page, so these imports return the running
+  // instances). Returns every module and its source text.
   async function loadGameModules(entryUrl) {
     const SCENE = ["consumeSnapshot", "consumeEvents", "viewParent", "materialRegistrar"];
     const modules = []; // [{ url, ns }]
     const texts = new Map(); // url -> source text
     const seen = new Set();
-    const importUrl = async (u) => {
+    const load = async (u) => {
       if (seen.has(u)) return null;
       seen.add(u);
-      try {
-        const ns = await import(u);
-        modules.push({ url: u, ns });
-        return ns;
-      } catch (err) {
-        console.warn(TAG, "couldn't import", u, err);
-        return null;
-      }
+      const [ns, text] = await Promise.all([
+        import(u).catch((err) => {
+          console.warn(TAG, "couldn't import", u, err);
+          return null;
+        }),
+        fetch(u).then((r) => r.text()).catch(() => undefined),
+      ]);
+      if (!ns) return null;
+      modules.push({ url: u, ns });
+      if (text !== undefined) texts.set(u, text);
+      return u;
     };
     const specsOf = (text, base) =>
       // Static imports only (lazy chunks are left alone: importing one would load it).
       [...new Set([...text.matchAll(/from\s*"(\.\/[^"]+)"/g)].map((m) => new URL(m[1], base).href))];
-
-    await importUrl(entryUrl);
-    let frontier = [entryUrl];
-    // Up to 3 levels: entry -> app chunk -> the chunks it imports.
-    for (let depth = 0; depth < 3; depth++) {
-      const next = [];
-      for (const u of frontier) {
-        let text = texts.get(u);
-        if (text === undefined && depth < 2) {
-          try {
-            text = await fetch(u).then((r) => r.text());
-            texts.set(u, text);
-          } catch {
-            continue;
-          }
-        }
-        if (text === undefined) continue;
-        for (const dep of specsOf(text, u)) {
-          if (await importUrl(dep)) next.push(dep);
-        }
+    const covered = () => {
+      if (!findClass(modules.map((m) => m.ns), SCENE)) return false;
+      let rv = false, vd = false;
+      for (const t of texts.values()) {
+        const n = deriveNames(t);
+        rv = rv || !!n.RV;
+        vd = vd || !!n.VD;
       }
-      frontier = next;
-      if (findClass(modules.map((m) => m.ns), SCENE) && depth >= 1) break;
+      return rv && vd;
+    };
+
+    await load(entryUrl);
+    let frontier = [entryUrl];
+    for (let depth = 0; depth < 6 && frontier.length; depth++) {
+      const deps = [...new Set(frontier.flatMap((u) => (texts.has(u) ? specsOf(texts.get(u), u) : [])))];
+      const loaded = await Promise.all(deps.map(load));
+      frontier = loaded.filter(Boolean);
+      if (depth >= 1 && covered()) break;
     }
-    // The module that actually holds the app code is the one exporting the
-    // scene manager; fall back to the entry script.
-    const app = modules.find((m) => findClass(m.ns, SCENE)) ?? modules[0];
-    if (!texts.has(app.url)) {
-      try {
-        texts.set(app.url, await fetch(app.url).then((r) => r.text()));
-      } catch {}
-    }
-    return { modules, app, appText: texts.get(app.url) };
+    return { modules, texts };
   }
 
   function wrapMethod(cls, name, after, before) {
@@ -588,8 +579,7 @@
       return;
     }
     const mods = game.modules.map((m) => m.ns);
-    const mod = game.app.ns; // the module that holds the app code
-    const appUrl = game.app.url;
+    const nsByUrl = new Map(game.modules.map((m) => [m.url, m.ns]));
 
     // Prototype hooks first (the game only uses these once a race starts).
     const SceneManager = findClass(mods, ["consumeSnapshot", "consumeEvents", "viewParent", "materialRegistrar"]);
@@ -663,29 +653,46 @@
       srv.onRender?.({ alpha: lastAlpha, camera });
     });
 
-    // Then everything that needs the entry script's text.
-    const text = game.appText;
-    if (!text) {
-      console.error(TAG, "couldn't read swervle.com's app script");
+    // Then everything that needs the game's source text. The names we read out
+    // of it can sit in different chunks, so each one is taken from the first
+    // chunk whose text matches, and resolved through THAT chunk's own
+    // imports/exports. (The car-view group - VD, appearance, definition,
+    // colour overrides - always comes from one match, so one chunk.)
+    const perModule = [];
+    for (const [url, text] of game.texts) perModule.push({ url, links: parseModuleLinks(text), names: deriveNames(text) });
+    if (!perModule.length) {
+      console.error(TAG, "couldn't read swervle.com's source");
       return;
     }
-    const links = parseModuleLinks(text);
-    const names = deriveNames(text);
+    const where = (key) => perModule.find((m) => m.names[key]) ?? null;
     const chunkCache = new Map();
-    async function resolve(local) {
-      if (!local) return undefined;
-      const exported = links.exportsByLocal.get(local);
-      if (exported !== undefined) return mod[exported];
-      const imp = links.importsByLocal.get(local);
+    async function resolve(local, home) {
+      if (!local || !home) return undefined;
+      const exported = home.links.exportsByLocal.get(local);
+      if (exported !== undefined) return nsByUrl.get(home.url)?.[exported];
+      const imp = home.links.importsByLocal.get(local);
       if (!imp) return undefined;
-      const chunkUrl = new URL(imp.spec, appUrl).href;
+      const chunkUrl = new URL(imp.spec, home.url).href;
       if (!chunkCache.has(chunkUrl)) chunkCache.set(chunkUrl, import(chunkUrl));
       return (await chunkCache.get(chunkUrl))[imp.name];
     }
-
+    const pick = (key, groupKey = key) => {
+      const home = where(groupKey);
+      return [home?.names[key] ?? null, home];
+    };
+    const names = {};
+    const homes = {};
+    for (const [key, groupKey] of [
+      ["RV"], ["VD"], ["appearance", "VD"], ["definition", "VD"], ["colorOverrides", "VD"],
+      ["Nameplate"], ["generateTrack"], ["modifiersFor"], ["assetManifest"], ["liveryChunk"],
+    ]) {
+      const [n, home] = pick(key, groupKey ?? key);
+      names[key] = n;
+      homes[key] = home;
+    }
     const [RV, VD, appearance, definition, colorOverrides, Nameplate, generateTrack, modifiersFor, assetManifest] = await Promise.all(
-      [names.RV, names.VD, names.appearance, names.definition, names.colorOverrides, names.Nameplate, names.generateTrack, names.modifiersFor, names.assetManifest].map(
-        (n) => resolve(n).catch(() => undefined)
+      ["RV", "VD", "appearance", "definition", "colorOverrides", "Nameplate", "generateTrack", "modifiersFor", "assetManifest"].map(
+        (k) => resolve(names[k], homes[k]).catch(() => undefined)
       )
     );
     const missing = Object.entries({ RV, VD, definition })
@@ -711,7 +718,7 @@
       GhostView: makeGhostViewClass(Nameplate),
       generateTrack,
       modifiersFor,
-      liveryChunkUrl: names.liveryChunk ? new URL(names.liveryChunk, appUrl).href : null,
+      liveryChunkUrl: names.liveryChunk && homes.liveryChunk ? new URL(names.liveryChunk, homes.liveryChunk.url).href : null,
       // Used only if the game's own asset factory wasn't seen being used:
       // a separate factory for the same car asset.
       makeAssetFactory:
