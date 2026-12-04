@@ -222,6 +222,7 @@
   // capturePresentationData, so each frame carries the race events from that step.)
   function stepGhost(g) {
     g.rv.step();
+    g.steps = (g.steps ?? 0) + 1;
     for (const ev of g.rv.frame.events ?? []) {
       if (ev.type === "race-checkpoint" || ev.type === "race-finish") {
         const passed = Number.isFinite(ev.payload?.nextGateIndex) ? ev.payload.nextGateIndex : (ev.payload?.gateIndex ?? 0) + 1;
@@ -233,6 +234,7 @@
   function resetGhostProgress(g) {
     g.gatesPassed = 0;
     g.finishMs = null;
+    g.steps = 0;
   }
 
   // The game's own practice car, read each frame by hooks.js (watch pages only):
@@ -287,7 +289,12 @@
     }
     lastTick = telemetry.tick;
 
-    if (telemetry.phase === "racing") {
+    // The tick that carries "race-go" (tick 0) is the step that ends the
+    // countdown: the player's car hasn't driven its first input yet. The ghost's
+    // first step does apply its first input, so stepping it here would put it a
+    // tick ahead of the player's car for the whole run. Its first step is the
+    // next tick (tick 1), when the player's car drives its first input too.
+    if (telemetry.phase === "racing" && telemetry.tick >= 1) {
       for (const g of ghosts.values()) {
         // Manual ghosts step from onRender on their own virtual clock (see
         // stepManualGhosts below), not here — this loop is only for ghosts
@@ -1030,15 +1037,26 @@
     const clamped = Math.max(0, Math.min(Math.floor(targetTick), masterTotal()));
     for (const g of live) g.seeking = true; // pause stepManualGhosts while this loop owns rv.step()
     try {
-      for (const g of live) {
-        g.rv.restart(g.states);
-        resetGhostProgress(g);
+      // Going forward continues from where the ghosts already are; only going
+      // backward has to start over from tick 0 (physics can't be stepped back).
+      const forward = clamped >= master.tick && live.every((g) => g.steps === master.tick || (g.rv.finished && g.steps < master.tick));
+      if (!forward) {
+        for (const g of live) {
+          g.rv.restart(g.states);
+          resetGhostProgress(g);
+        }
       }
       const CHUNK_SIZE = 25;
-      for (let i = 0; i < clamped; i++) {
+      let sliceStart = performance.now();
+      for (let i = forward ? master.tick : 0; i < clamped; i++) {
         if (fg.disposed) return; // stopped watching mid-seek
         for (const g of live) if (!g.disposed && !g.rv.finished) stepGhost(g);
-        if (i % CHUNK_SIZE === CHUNK_SIZE - 1) await nextFrame();
+        // Yield to the renderer by time, not by tick count, so a long seek (e.g.
+        // dragging backward, which restarts from tick 0) stays smooth.
+        if (i % CHUNK_SIZE === CHUNK_SIZE - 1 && performance.now() - sliceStart > 10) {
+          await nextFrame();
+          sliceStart = performance.now();
+        }
       }
       for (const g of live) if (!g.disposed) g.gl.consumeSnapshot(g.rv.frame.car);
       master.tick = clamped;

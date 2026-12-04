@@ -1269,10 +1269,10 @@ html.srv-hide-all .race-hud {
    keep their layout, which the replacement cards follow — see buildRaceCards)
    only while the extension's own feed is live. The timer is cloned while
    watching a replay so it can show the replay's time. */
-html.srv-race-cards .race-hud .checkpoint-card:not(.srv-card-clone),
-html.srv-race-cards .race-hud .speed-card:not(.srv-card-clone),
-html.srv-race-cards .checkpoint-card.hud-card:not(.srv-card-clone),
-html.srv-race-cards .speed-card.hud-card:not(.srv-card-clone) {
+html.srv-race-cards:not(.srv-watch-page) .race-hud .checkpoint-card:not(.srv-card-clone),
+html.srv-race-cards:not(.srv-watch-page) .race-hud .speed-card:not(.srv-card-clone),
+html.srv-race-cards:not(.srv-watch-page) .checkpoint-card.hud-card:not(.srv-card-clone),
+html.srv-race-cards:not(.srv-watch-page) .speed-card.hud-card:not(.srv-card-clone) {
   visibility: hidden !important;
 }
 html.srv-watching .hud-timer:not(.srv-timer-clone) {
@@ -1421,14 +1421,38 @@ html.srv-hide-all .srv-timer-clone {
   z-index: 6;
   pointer-events: none;
 }
-/* The game's replay page has its own screen: none of the race-page panels belong on it. */
-html.srv-watch-page .srv-board,
-html.srv-watch-page .srv-splits,
-html.srv-watch-page .srv-split-popup,
+/* The game's replay page has its own screen: the watch-a-ghost panels don't
+   belong on it. The leaderboard, splits and grind stats stay (as on the race page). */
+html.srv-watch-page:not(.srv-practice) .srv-board,
+html.srv-watch-page:not(.srv-practice) .srv-splits,
+html.srv-watch-page:not(.srv-practice) .srv-split-popup,
+html.srv-watch-page:not(.srv-practice) .srv-grind,
 html.srv-watch-page .srv-spectate-hud,
 html.srv-watch-page .srv-input-hud,
 html.srv-watch-page .srv-own-input-hud,
-html.srv-watch-page .srv-input-analysis,
-html.srv-watch-page .srv-grind {
+html.srv-watch-page .srv-input-analysis {
   display: none !important;
+}
+
+/* Practice: the extension's own race HUD (see updatePracticeHud) replaces the
+   replay page's cards and timer. */
+html.srv-practice-hud-on .spectate-screen .checkpoint-card,
+html.srv-practice-hud-on .spectate-screen .speed-card,
+html.srv-practice-hud-on .spectate-screen .hud-timer {
+  visibility: hidden !important;
+}
+.srv-practice-hud-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+}
+html.srv-hide-all .srv-practice-hud-wrap {
+  visibility: hidden !important;
+}
+
+/* A saved layout can move a practice card out to <body>: keep it above the game. */
+.srv-practice-card {
+  z-index: 2147483000;
+  pointer-events: none;
 }
