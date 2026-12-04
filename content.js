@@ -256,6 +256,7 @@
   // while true, so they don't fight the drag by snapping the thumb back to
   // the actual playback position every frame.
   let scrubDragging = false;
+  let followedRunGates = []; // the watched run's own checkpoint times, handed to practice's splits
   let currentReplayTick = 0; // the watched replay's current tick, for "Practice from here"
 
   // Shared fixed-position, bottom-center wrapper for every spectate-mode
@@ -512,6 +513,7 @@
     try {
       const result = await window.SwervleBridge.computeSplits(bytes, replayMode ?? null);
       if (generation !== scrubMarkerGeneration || followedRunId !== runId || result.error) return;
+      followedRunGates = result.gates ?? [];
       const ticks = (result.gates ?? []).filter((g) => g.timeMs == null && Number.isFinite(g.replayTick)).map((g) => g.replayTick);
       document.querySelector(".srv-replay-scrub")?._setMarkers?.(ticks);
     } catch (err) {
@@ -870,14 +872,20 @@
 
     // Replay telemetry while watching; otherwise the player's own, from the game tick.
     window.SwervleBridge.onTick(({ nextGateIndex, gateCount, gear, speed }) => {
-      if (followedRunId) return;
+      // On the replay page the practice feed (below) is the only source; the
+      // game's race tick there carries stale checkpoint state that would overwrite it.
+      if (followedRunId || window.location.pathname.startsWith("/watch/")) return;
       setRaceCardValues({ gatesPassed: nextGateIndex, gateCount, gear, speed });
     });
     window.SwervleBridge.onGhostInput((d) => {
       if (d.practice) {
         // The game's own practice: its page counts the checkpoint segments itself.
         const gates = document.querySelectorAll('.spectate-screen [data-slot="progress-bar"] i').length;
-        setRaceCardValues({ ...d, gateCount: gates });
+        // The checkpoint count is read from the game's own (hidden) card, which
+        // it keeps correct; the car data's copy of it can lag or stick.
+        const shown = parseInt(document.querySelector('.spectate-screen [data-slot="progress"]')?.textContent ?? "", 10);
+        const passedNow = Number.isFinite(shown) ? shown : d.gatesPassed;
+        setRaceCardValues({ ...d, gatesPassed: passedNow, gateCount: gates });
         updatePracticeTimer(fmtWatchTime(d.timeMs ?? 0));
         return;
       }
@@ -1051,6 +1059,10 @@
         PENDING_PRACTICE_KEY,
         JSON.stringify({ runId: followedRunId, tick: Math.max(0, Math.floor(currentReplayTick)), at: Date.now() })
       );
+    } catch {}
+    try {
+      const sp = window.SwervleSplits?.exportState?.();
+      if (sp) sessionStorage.setItem("srv-practice-splits", JSON.stringify({ ...sp, runGates: followedRunGates, at: Date.now() }));
     } catch {}
     try {
       const ghosts = [...visibleGhosts.entries()]

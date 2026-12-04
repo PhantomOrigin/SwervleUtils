@@ -241,9 +241,12 @@
   // passed on to the extension's displays (race cards, gear bar).
   window.__srv.onPracticeFrame = (res) => {
     const car = res.car;
+    // The 3D checkpoint marker follows the practice car's next gate.
+    if (Number.isFinite(res.nextGateIndex)) nextGateIndex = res.nextGateIndex;
     dispatch("srv:ghostInput", {
       key: "practice",
       practice: true,
+      tick: res.raceTicks ?? 0,
       speed: car?.speed ?? 0,
       gear: car?.gear ?? 0,
       shiftTimer: car?.shiftTimer ?? 0,
@@ -255,7 +258,8 @@
 
   window.__srv.onTick = (telemetry) => {
     dispatch("srv:tick", telemetry);
-    nextGateIndex = telemetry.nextGateIndex ?? nextGateIndex;
+    // On the replay page the practice feed owns this (see onPracticeFrame).
+    if (!location.pathname.startsWith("/watch/")) nextGateIndex = telemetry.nextGateIndex ?? nextGateIndex;
     playerPhase = telemetry.phase ?? playerPhase;
     updateWatchingReplayActive();
 

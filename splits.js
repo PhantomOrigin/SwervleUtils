@@ -27,6 +27,13 @@
   let lastSeenTick = -1;
   let unsubscribeTick = null;
   let pendingPbRunId = null;
+  // Practice on the game's replay page (see content.js "Practice from here"):
+  // the race page hands over its map, PB and the replay run's checkpoint times.
+  // Locked = this page only follows the practice feed, never saves a PB or a
+  // best segment, and ignores the usual PB lookup.
+  const PRACTICE_SPLITS_KEY = "srv-practice-splits";
+  let practiceLocked = false;
+  const practice = { runGates: [], offset: 0, started: false, lastTick: null };
 
   // See content.js's withPauseSuppressed for the full story — the site's
   // pause menu can trigger off our own DOM writes while driving, and this
@@ -91,6 +98,10 @@
     setInterval(positionPopup, 500);
 
     unsubscribeTick = window.SwervleBridge.onTick(onTick);
+    window.SwervleBridge.onGhostInput((d) => {
+      if (d.practice) onPractice(d);
+    });
+    initPractice();
     render();
   }
 
@@ -264,8 +275,73 @@
     }
   }
 
+  function initPractice() {
+    if (!window.location.pathname.startsWith("/watch/")) return;
+    let st = null;
+    try {
+      st = JSON.parse(sessionStorage.getItem(PRACTICE_SPLITS_KEY) || "null");
+    } catch {}
+    if (!st || Date.now() - st.at > 2 * 3600 * 1000) return;
+    practiceLocked = true;
+    currentDailyId = st.dailyId ?? null;
+    if (currentDailyId) loadBestSegs();
+    pbGates = st.pbGates ?? null;
+    pbTotalTicks = st.pbTotalTicks ?? null;
+    pbDisplayName = st.pbName || "your PB";
+    lastGateCount = st.gateCount || lastGateCount;
+    practice.runGates = st.runGates ?? [];
+    const g0 = practice.runGates.find((g) => Number.isFinite(g.tick) && Number.isFinite(g.replayTick));
+    practice.offset = g0 ? g0.tick - g0.replayTick : 0;
+  }
+
+  // One row's numbers against the PB (and its colour); no popup, no saving.
+  function makeRow(g, tick, speed, timeMs) {
+    const pb = pbGates?.find((r) => r.gateIndex === g) ?? null;
+    return {
+      gateIndex: g,
+      tick,
+      speed,
+      timeMs,
+      deltaTicks: pb ? tick - pb.tick : null,
+      deltaSpeed: pb ? speed - pb.speed : null,
+    };
+  }
+
+  // The game's own practice feed. Checkpoints passed before the practice start
+  // keep the replay run's own times; later ones are timed from the practice car.
+  // Nothing here is ever saved (no PB, no best segments).
+  function onPractice(d) {
+    if (!practiceLocked || !panelEl) return;
+    // Checkpoints passed, from the game's own practice card (see content.js).
+    const shown = parseInt(document.querySelector('.spectate-screen [data-slot="progress"]')?.textContent ?? "", 10);
+    if (Number.isFinite(shown)) d = { ...d, gatesPassed: shown };
+    const tick = (Number.isFinite(d.tick) ? d.tick : Math.round(((d.timeMs ?? 0) * TICK_RATE) / 1000)) + practice.offset;
+    if (!practice.started || (practice.lastTick != null && tick < practice.lastTick - 5)) {
+      practice.started = true;
+      liveRows = [];
+      for (let g = 0; g < (d.gatesPassed ?? 0); g++) {
+        const rg = practice.runGates.find((r) => r.gateIndex === g);
+        if (!rg) break;
+        liveRows.push(makeRow(g, rg.tick, rg.speed, rg.timeMs ?? null));
+        updateBest(liveRows.length - 1);
+      }
+      render();
+    }
+    practice.lastTick = tick;
+    let changed = false;
+    while ((d.gatesPassed ?? 0) > liveRows.length) {
+      const g = liveRows.length;
+      const row = makeRow(g, tick, d.speed ?? 0, null);
+      liveRows.push(row);
+      if (row.deltaTicks != null) showPopup(g, row.deltaTicks, row.deltaSpeed);
+      updateBest(liveRows.length - 1);
+      changed = true;
+    }
+    if (changed) render();
+  }
+
   function onTick(telemetry) {
-    if (!panelEl) return;
+    if (!panelEl || practiceLocked) return;
     // A fresh race started (tick reset near zero) — clear the live table.
     if (telemetry.tick < lastSeenTick - 5) {
       liveRows = [];
@@ -312,6 +388,7 @@
       else if (seg < pbSeg) cls = "srv-split-ahead";
     }
     liveRows[i].cls = cls;
+    if (practiceLocked) return; // practice never touches the stored bests
     if (bestSegs[i] == null || seg < bestSegs[i]) {
       bestSegs[i] = seg;
       if (currentDailyId) saveBestSegs();
@@ -346,7 +423,12 @@
       build();
     },
     setPb(pbRunId, displayName, dailyId) {
+      if (practiceLocked) return;
       loadPb(pbRunId, displayName, dailyId);
+    },
+    // What practice needs from the race page (see content.js startVanillaPractice).
+    exportState() {
+      return { dailyId: currentDailyId, pbGates, pbTotalTicks, pbName: pbDisplayName, gateCount: lastGateCount };
     },
     // Used by content.js's HUD editor after a shift-click reset, to
     // recompute the popup's real dock-under-the-timer position (bypassing
