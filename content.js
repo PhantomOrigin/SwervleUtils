@@ -759,7 +759,10 @@
   }
 
   function removeRaceCardClones() {
-    for (const { clone } of raceCardClones.values()) clone.remove();
+    for (const { clone, orig } of raceCardClones.values()) {
+      clone.remove();
+      orig.classList.remove("srv-card-orig-hidden");
+    }
     raceCardClones.clear();
   }
 
@@ -806,12 +809,21 @@
         st.transform = "none";
         st.setProperty("--paper", "#fff8e9");
         st.setProperty("--yellow", "#ffc84a");
+        entry.orig.classList.add("srv-card-orig-hidden"); // hidden only once our copy is in place
         return;
       }
       const css = entry.orig.style.cssText;
       if (entry.clone.style.cssText !== css) entry.clone.style.cssText = css;
     };
     const tick = () => {
+      try {
+        tickBody();
+      } catch (err) {
+        console.error("[Swervle Replay Viewer] race cards", err);
+      }
+      requestAnimationFrame(tick);
+    };
+    const tickBody = () => {
       // Only take over from the game's cards while our own feed is alive, so a
       // game update that breaks the hooks leaves the game's own cards showing.
       const live = performance.now() - raceCardsLiveAt < 3000;
@@ -858,7 +870,6 @@
       } else {
         removeRaceCardClones();
       }
-      requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   }

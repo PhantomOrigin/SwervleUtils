@@ -1414,8 +1414,7 @@ html.srv-hide-all .srv-timer-clone {
 }
 /* The game's checkpoint and speed cards are replaced by the extension's copies
    (only while the extension's feed is live, so they never vanish for nothing). */
-html.srv-practice.srv-race-cards .spectate-screen .checkpoint-card:not(.srv-card-clone),
-html.srv-practice.srv-race-cards .spectate-screen .speed-card:not(.srv-card-clone) {
+.spectate-screen .srv-card-orig-hidden {
   visibility: hidden !important;
 }
 .spectate-screen .srv-card-clone {
